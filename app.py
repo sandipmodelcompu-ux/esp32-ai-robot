@@ -1,4 +1,3 @@
-
 from flask import Flask, request, jsonify, send_file
 import os
 import io
@@ -71,10 +70,7 @@ def voice():
             response_format="wav"
         )
 
-        audio_buffer = io.BytesIO()
-        speech.write_to_file(audio_buffer)
-
-        latest_audio = audio_buffer.getvalue()
+        latest_audio = speech.read()
 
         return jsonify({
             "question": question,
@@ -99,5 +95,3 @@ def audio():
         mimetype="audio/wav",
         download_name="answer.wav"
     )
-
-   
