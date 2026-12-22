@@ -2,7 +2,7 @@ from flask import Flask, request, jsonify, send_file
 import os
 import io
 import wave
-import audioop
+import struct
 from groq import Groq
 
 app = Flask(__name__)
@@ -66,22 +66,32 @@ def voice():
 
         raw_wav = speech.read()
 
-        # ESP32-এর RAM বাঁচাতে অডিও 16kHz Mono করা হচ্ছে (সাইজ ~৭২০ KB থেকে কমে ~৬০ KB হবে)
+        # audioop ছাড়াই অডিওর স্যাম্পল রেট কমিয়ে ফাইল ছোট করা হচ্ছে
         with wave.open(io.BytesIO(raw_wav), 'rb') as wav_in:
-            params = wav_in.getparams()
-            frames = wav_in.readframes(params.nframes)
-            if params.nchannels == 2:
-                frames = audioop.tomono(frames, params.sampwidth, 0.5, 0.5)
-            converted_frames, _ = audioop.ratecv(frames, params.sampwidth, 1, params.framerate, 16000, None)
+            channels = wav_in.getnchannels()
+            sampwidth = wav_in.getsampwidth()
+            framerate = wav_in.getframerate()
+            frames = wav_in.readframes(wav_in.getnframes())
 
-            out_buf = io.BytesIO()
-            with wave.open(out_buf, 'wb') as wav_out:
-                wav_out.setnchannels(1)
-                wav_out.setsampwidth(params.sampwidth)
-                wav_out.setframerate(16000)
-                wav_out.writeframes(converted_frames)
+            if sampwidth == 2 and framerate >= 16000:
+                total_samples = len(frames) // 2
+                samples = struct.unpack(f"<{total_samples}h", frames)
+                if channels == 2:
+                    samples = samples[::2]
+                step = max(1, framerate // 16000)
+                downsampled = samples[::step]
+                new_rate = framerate // step
+                new_frames = struct.pack(f"<{len(downsampled)}h", *downsampled)
 
-            latest_audio = out_buf.getvalue()
+                out_buf = io.BytesIO()
+                with wave.open(out_buf, 'wb') as wav_out:
+                    wav_out.setnchannels(1)
+                    wav_out.setsampwidth(2)
+                    wav_out.setframerate(new_rate)
+                    wav_out.writeframes(new_frames)
+                latest_audio = out_buf.getvalue()
+            else:
+                latest_audio = raw_wav
 
         return jsonify({
             "question": question,
