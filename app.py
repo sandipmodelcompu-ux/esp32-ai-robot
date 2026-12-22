@@ -27,7 +27,7 @@ def voice():
         # 1. Convert microphone audio to text
         transcription = client.audio.transcriptions.create(
             file=("question.wav", audio_file.read(), "audio/wav"),
-            model="whisper-large-v3",
+            model="whisper-large-v3-turbo",
             language="en",
             response_format="json"
         )
