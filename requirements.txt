@@ -3,3 +3,4 @@ gunicorn
 groq
 edge-tts
 miniaudio
+SpeechRecognition
