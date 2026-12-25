@@ -14,7 +14,7 @@ client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 latest_audio = None
 
-def boost_wav_volume(wav_bytes, gain=4.0):
+def boost_wav_volume(wav_bytes, gain=2.0):
     try:
         with wave.open(io.BytesIO(wav_bytes), 'rb') as wav_in:
             params = wav_in.getparams()
@@ -61,10 +61,8 @@ async def generate_wav_audio(text):
     return wav_buffer.getvalue()
 
 def speech_to_text(audio_bytes):
-    # অডিওর ভলিউম ৪ গুণ বাড়ানো হচ্ছে যাতে ফ্রি Google STT-ও সহজেই কথা বুঝতে পারে
     boosted_audio = boost_wav_volume(audio_bytes, gain=2.0)
     
-    # ১ম চেষ্টা: whisper-large-v3-turbo
     try:
         transcription = client.audio.transcriptions.create(
             file=("question.wav", boosted_audio, "audio/wav"),
@@ -76,7 +74,6 @@ def speech_to_text(audio_bytes):
     except Exception as err1:
         print("Turbo limit/error, trying whisper-large-v3:", str(err1))
 
-    # ২য় চেষ্টা (ব্যাকআপ Groq মডেল): whisper-large-v3
     try:
         transcription = client.audio.transcriptions.create(
             file=("question.wav", boosted_audio, "audio/wav"),
@@ -88,12 +85,9 @@ def speech_to_text(audio_bytes):
     except Exception as err2:
         print("Groq STT limit/error, switching to Free Google STT:", str(err2))
 
-    # ৩য় চেষ্টা (সর্বশেষ ব্যাকআপ): Free Google STT
     recognizer = sr.Recognizer()
-   with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
-    recognizer.adjust_for_ambient_noise(source, duration=0.2)
-    audio_data = recognizer.record(source)
     with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
+        recognizer.adjust_for_ambient_noise(source, duration=0.2)
         audio_data = recognizer.record(source)
         try:
             return recognizer.recognize_google(audio_data, language="en-US").strip()
@@ -123,14 +117,13 @@ def voice():
         if not question:
             return jsonify({"error": "No speech detected"}), 400
 
-        # চ্যাট উত্তরের ক্ষেত্রেও ব্যাকআপ মডেল রাখা হয়েছে যাতে কোটা এরর না দেয়
         try:
             response = client.chat.completions.create(
                 model="openai/gpt-oss-20b",
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters."
+                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters. Do not use any emojis."
                     },
                     {
                         "role": "user",
@@ -144,7 +137,7 @@ def voice():
                 messages=[
                     {
                         "role": "system",
-                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters."
+                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters. Do not use any emojis."
                     },
                     {
                         "role": "user",
@@ -154,6 +147,7 @@ def voice():
             )
 
         answer = response.choices[0].message.content.strip()[:200]
+        answer = answer.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
         print("AI Answer:", answer)
 
         latest_audio = asyncio.run(generate_wav_audio(answer))
