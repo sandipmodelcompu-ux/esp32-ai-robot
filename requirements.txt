@@ -2,4 +2,4 @@ flask
 gunicorn
 groq
 edge-tts
-pydub
+miniaudio
