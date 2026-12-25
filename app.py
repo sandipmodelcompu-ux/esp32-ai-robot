@@ -5,6 +5,7 @@ import wave
 import asyncio
 import edge_tts
 import miniaudio
+import speech_recognition as sr
 from groq import Groq
 
 app = Flask(__name__)
@@ -13,7 +14,6 @@ client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 latest_audio = None
 
 async def generate_wav_audio(text):
-    # Edge-TTS দিয়ে ন্যাচারাল ইংরেজি ভয়েস তৈরি করা হচ্ছে
     communicate = edge_tts.Communicate(text, "en-US-ChristopherNeural")
     mp3_buffer = io.BytesIO()
     
@@ -23,7 +23,6 @@ async def generate_wav_audio(text):
             
     mp3_bytes = mp3_buffer.getvalue()
     
-    # miniaudio ব্যবহার করে MP3-কে সরাসরি 16kHz, Mono, 16-bit PCM ডেটায় রূপান্তর
     decoded = miniaudio.decode(
         mp3_bytes,
         output_format=miniaudio.SampleFormat.SIGNED16,
@@ -40,6 +39,25 @@ async def generate_wav_audio(text):
         
     return wav_buffer.getvalue()
 
+def speech_to_text(audio_bytes):
+    try:
+        transcription = client.audio.transcriptions.create(
+            file=("question.wav", audio_bytes, "audio/wav"),
+            model="whisper-large-v3-turbo",
+            language="en",
+            response_format="json"
+        )
+        return transcription.text.strip()
+    except Exception as groq_err:
+        print("Groq STT limit/error, switching to Free Google STT:", str(groq_err))
+        recognizer = sr.Recognizer()
+        with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
+            audio_data = recognizer.record(source)
+            try:
+                return recognizer.recognize_google(audio_data, language="en-US").strip()
+            except sr.UnknownValueError:
+                return ""
+
 @app.route("/")
 def home():
     return "ESP32 AI Voice Robot is Running!"
@@ -52,23 +70,14 @@ def voice():
         if "audio" not in request.files:
             return jsonify({"error": "Audio file missing"}), 400
 
-        audio_file = request.files["audio"]
+        audio_bytes = request.files["audio"].read()
 
-        # 1. মাইক্রোফোনের অডিও টেক্সটে রূপান্তর
-        transcription = client.audio.transcriptions.create(
-            file=("question.wav", audio_file.read(), "audio/wav"),
-            model="whisper-large-v3-turbo",
-            language="en",
-            response_format="json"
-        )
-
-        question = transcription.text.strip()
+        question = speech_to_text(audio_bytes)
         print("Question:", question)
 
         if not question:
             return jsonify({"error": "No speech detected"}), 400
 
-        # 2. AI-এর উত্তর তৈরি
         response = client.chat.completions.create(
             model="llama-3.1-8b-instant",
             messages=[
@@ -86,7 +95,6 @@ def voice():
         answer = response.choices[0].message.content.strip()[:200]
         print("AI Answer:", answer)
 
-        # 3. উত্তরটিকে Edge-TTS ও miniaudio দিয়ে WAV ভয়েসে রূপান্তর
         latest_audio = asyncio.run(generate_wav_audio(answer))
 
         return jsonify({
