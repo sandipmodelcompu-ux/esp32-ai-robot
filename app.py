@@ -2,6 +2,7 @@ from flask import Flask, request, jsonify, send_file
 import os
 import io
 import wave
+import array
 import asyncio
 import edge_tts
 import miniaudio
@@ -12,6 +13,26 @@ app = Flask(__name__)
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 latest_audio = None
+
+def boost_wav_volume(wav_bytes, gain=5.0):
+    try:
+        with wave.open(io.BytesIO(wav_bytes), 'rb') as wav_in:
+            params = wav_in.getparams()
+            frames = wav_in.readframes(wav_in.getnframes())
+        
+        samples = array.array('h', frames)
+        for i in range(len(samples)):
+            val = int(samples[i] * gain)
+            samples[i] = max(-32768, min(32767, val))
+            
+        out_buf = io.BytesIO()
+        with wave.open(out_buf, 'wb') as wav_out:
+            wav_out.setparams(params)
+            wav_out.writeframes(samples.tobytes())
+        return out_buf.getvalue()
+    except Exception as e:
+        print("Boost error:", str(e))
+        return wav_bytes
 
 async def generate_wav_audio(text):
     communicate = edge_tts.Communicate(text, "en-US-ChristopherNeural")
@@ -40,9 +61,12 @@ async def generate_wav_audio(text):
     return wav_buffer.getvalue()
 
 def speech_to_text(audio_bytes):
+    # অডিওর ভলিউম ৫ গুণ বাড়িয়ে নেওয়া হচ্ছে যাতে Google STT সহজেই বুঝতে পারে
+    boosted_audio = boost_wav_volume(audio_bytes, gain=5.0)
+    
     try:
         transcription = client.audio.transcriptions.create(
-            file=("question.wav", audio_bytes, "audio/wav"),
+            file=("question.wav", boosted_audio, "audio/wav"),
             model="whisper-large-v3-turbo",
             language="en",
             response_format="json"
@@ -51,7 +75,7 @@ def speech_to_text(audio_bytes):
     except Exception as groq_err:
         print("Groq STT limit/error, switching to Free Google STT:", str(groq_err))
         recognizer = sr.Recognizer()
-        with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
+        with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
             audio_data = recognizer.record(source)
             try:
                 return recognizer.recognize_google(audio_data, language="en-US").strip()
