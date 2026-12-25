@@ -62,7 +62,7 @@ async def generate_wav_audio(text):
 
 def speech_to_text(audio_bytes):
     # অডিওর ভলিউম ৪ গুণ বাড়ানো হচ্ছে যাতে ফ্রি Google STT-ও সহজেই কথা বুঝতে পারে
-    boosted_audio = boost_wav_volume(audio_bytes, gain=1.0)
+    boosted_audio = boost_wav_volume(audio_bytes, gain=2.0)
     
     # ১ম চেষ্টা: whisper-large-v3-turbo
     try:
