@@ -14,7 +14,7 @@ client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 latest_audio = None
 
-def boost_wav_volume(wav_bytes, gain=5.0):
+def boost_wav_volume(wav_bytes, gain=4.0):
     try:
         with wave.open(io.BytesIO(wav_bytes), 'rb') as wav_in:
             params = wav_in.getparams()
@@ -61,9 +61,10 @@ async def generate_wav_audio(text):
     return wav_buffer.getvalue()
 
 def speech_to_text(audio_bytes):
-    # অডিওর ভলিউম ৫ গুণ বাড়িয়ে নেওয়া হচ্ছে যাতে Google STT সহজেই বুঝতে পারে
-    boosted_audio = boost_wav_volume(audio_bytes, gain=1.0)
+    # অডিওর ভলিউম ৪ গুণ বাড়ানো হচ্ছে যাতে ফ্রি Google STT-ও সহজেই কথা বুঝতে পারে
+    boosted_audio = boost_wav_volume(audio_bytes, gain=4.0)
     
+    # ১ম চেষ্টা: whisper-large-v3-turbo
     try:
         transcription = client.audio.transcriptions.create(
             file=("question.wav", boosted_audio, "audio/wav"),
@@ -72,15 +73,34 @@ def speech_to_text(audio_bytes):
             response_format="json"
         )
         return transcription.text.strip()
-    except Exception as groq_err:
-        print("Groq STT limit/error, switching to Free Google STT:", str(groq_err))
-        recognizer = sr.Recognizer()
-        with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
-            audio_data = recognizer.record(source)
-            try:
-                return recognizer.recognize_google(audio_data, language="en-US").strip()
-            except sr.UnknownValueError:
-                return ""
+    except Exception as err1:
+        print("Turbo limit/error, trying whisper-large-v3:", str(err1))
+
+    # ২য় চেষ্টা (ব্যাকআপ Groq মডেল): whisper-large-v3
+    try:
+        transcription = client.audio.transcriptions.create(
+            file=("question.wav", boosted_audio, "audio/wav"),
+            model="whisper-large-v3",
+            language="en",
+            response_format="json"
+        )
+        return transcription.text.strip()
+    except Exception as err2:
+        print("Groq STT limit/error, switching to Free Google STT:", str(err2))
+
+    # ৩য় চেষ্টা (সর্বশেষ ব্যাকআপ): Free Google STT
+    recognizer = sr.Recognizer()
+    recognizer.energy_threshold = 150
+    recognizer.dynamic_energy_threshold = True
+    with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
+        audio_data = recognizer.record(source)
+        try:
+            return recognizer.recognize_google(audio_data, language="en-US").strip()
+        except sr.UnknownValueError:
+            return ""
+        except Exception as g_err:
+            print("Google STT error:", str(g_err))
+            return ""
 
 @app.route("/")
 def home():
@@ -102,19 +122,35 @@ def voice():
         if not question:
             return jsonify({"error": "No speech detected"}), 400
 
-        response = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a friendly robot. Reply in simple English in less than 180 characters."
-                },
-                {
-                    "role": "user",
-                    "content": question
-                }
-            ]
-        )
+        # চ্যাট উত্তরের ক্ষেত্রেও ব্যাকআপ মডেল রাখা হয়েছে যাতে কোটা এরর না দেয়
+        try:
+            response = client.chat.completions.create(
+                model="openai/gpt-oss-20b",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters."
+                    },
+                    {
+                        "role": "user",
+                        "content": question
+                    }
+                ]
+            )
+        except Exception:
+            response = client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "You are a friendly robot. Reply in simple English in less than 180 characters."
+                    },
+                    {
+                        "role": "user",
+                        "content": question
+                    }
+                ]
+            )
 
         answer = response.choices[0].message.content.strip()[:200]
         print("AI Answer:", answer)
