@@ -62,7 +62,7 @@ async def generate_wav_audio(text):
 
 def speech_to_text(audio_bytes):
     # অডিওর ভলিউম ৫ গুণ বাড়িয়ে নেওয়া হচ্ছে যাতে Google STT সহজেই বুঝতে পারে
-    boosted_audio = boost_wav_volume(audio_bytes, gain=5.0)
+    boosted_audio = boost_wav_volume(audio_bytes, gain=1.0)
     
     try:
         transcription = client.audio.transcriptions.create(
