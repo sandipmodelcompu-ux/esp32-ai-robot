@@ -90,8 +90,9 @@ def speech_to_text(audio_bytes):
 
     # ৩য় চেষ্টা (সর্বশেষ ব্যাকআপ): Free Google STT
     recognizer = sr.Recognizer()
-    recognizer.energy_threshold = 150
-    recognizer.dynamic_energy_threshold = True
+   with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
+    recognizer.adjust_for_ambient_noise(source, duration=0.2)
+    audio_data = recognizer.record(source)
     with sr.AudioFile(io.BytesIO(boosted_audio)) as source:
         audio_data = recognizer.record(source)
         try:
