@@ -1,14 +1,34 @@
 from flask import Flask, request, jsonify, send_file
 import os
 import io
-import wave
-import struct
+import asyncio
+import edge_tts
+from pydub import AudioSegment
 from groq import Groq
 
 app = Flask(__name__)
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 latest_audio = None
+
+async def generate_wav_audio(text):
+    # Edge-TTS দিয়ে ন্যাচারাল ইংরেজি ভয়েস তৈরি করা হচ্ছে
+    communicate = edge_tts.Communicate(text, "en-US-ChristopherNeural")
+    mp3_buffer = io.BytesIO()
+    
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            mp3_buffer.write(chunk["data"])
+            
+    mp3_buffer.seek(0)
+    
+    # MP3 অডিওকে ESP32-এর উপযোগী 16kHz, Mono, 16-bit WAV ফরম্যাটে রূপান্তর
+    audio = AudioSegment.from_file(mp3_buffer, format="mp3")
+    audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
+    
+    wav_buffer = io.BytesIO()
+    audio.export(wav_buffer, format="wav")
+    return wav_buffer.getvalue()
 
 @app.route("/")
 def home():
@@ -24,7 +44,7 @@ def voice():
 
         audio_file = request.files["audio"]
 
-        # 1. Convert microphone audio to text
+        # 1. মাইক্রোফোনের অডিও টেক্সটে রূপান্তর
         transcription = client.audio.transcriptions.create(
             file=("question.wav", audio_file.read(), "audio/wav"),
             model="whisper-large-v3-turbo",
@@ -38,9 +58,9 @@ def voice():
         if not question:
             return jsonify({"error": "No speech detected"}), 400
 
-        # 2. Ask AI
+        # 2. AI-এর উত্তর তৈরি
         response = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
+            model="llama-3.1-8b-instant",
             messages=[
                 {
                     "role": "system",
@@ -56,42 +76,8 @@ def voice():
         answer = response.choices[0].message.content.strip()[:200]
         print("AI Answer:", answer)
 
-        # 3. Convert answer to speech
-        speech = client.audio.speech.create(
-            model="canopylabs/orpheus-v1-english",
-            voice="troy",
-            input=answer,
-            response_format="wav"
-        )
-
-        raw_wav = speech.read()
-
-        # audioop ছাড়াই অডিওর স্যাম্পল রেট কমিয়ে ফাইল ছোট করা হচ্ছে
-        with wave.open(io.BytesIO(raw_wav), 'rb') as wav_in:
-            channels = wav_in.getnchannels()
-            sampwidth = wav_in.getsampwidth()
-            framerate = wav_in.getframerate()
-            frames = wav_in.readframes(wav_in.getnframes())
-
-            if sampwidth == 2 and framerate >= 16000:
-                total_samples = len(frames) // 2
-                samples = struct.unpack(f"<{total_samples}h", frames)
-                if channels == 2:
-                    samples = samples[::2]
-                step = max(1, framerate // 16000)
-                downsampled = samples[::step]
-                new_rate = framerate // step
-                new_frames = struct.pack(f"<{len(downsampled)}h", *downsampled)
-
-                out_buf = io.BytesIO()
-                with wave.open(out_buf, 'wb') as wav_out:
-                    wav_out.setnchannels(1)
-                    wav_out.setsampwidth(2)
-                    wav_out.setframerate(new_rate)
-                    wav_out.writeframes(new_frames)
-                latest_audio = out_buf.getvalue()
-            else:
-                latest_audio = raw_wav
+        # 3. উত্তরটিকে Edge-TTS দিয়ে WAV ভয়েসে রূপান্তর
+        latest_audio = asyncio.run(generate_wav_audio(answer))
 
         return jsonify({
             "question": question,
@@ -115,3 +101,6 @@ def audio():
         mimetype="audio/wav",
         download_name="answer.wav"
     )
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=10000)
